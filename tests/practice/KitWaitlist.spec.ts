@@ -8,14 +8,71 @@ import {
 
 const subscriptionEndpoint =
   "https://app.kit.com/forms/9657695/subscriptions";
+const waitlistPageUrl = "https://dmytro-shyshkin.kit.com/ai-workshop";
 
-async function mockKitRequests(
+function buildWaitlistPageHtml(scenario: WaitlistScenario): string {
+  const select = (
+    id: string,
+    prompt: string,
+    selection: { label: string; tagValue: string },
+  ) =>
+    `<label for="${id}">${prompt}</label>
+    <select id="${id}" name="tags[]">
+      <option value="">${prompt}</option>
+      <option value="${selection.tagValue}">${selection.label}</option>
+    </select>`;
+
+  return `<!doctype html>
+    <html lang="en">
+      <head><meta charset="utf-8"></head>
+      <body>
+        <form id="waitlist" data-success-message="${scenario.expectedSuccessMessage}">
+          <label for="email">Email Address</label>
+          <input id="email" name="email_address" type="email" required>
+          ${select("timezone", "What's your timezone?", scenario.preferences.timezone)}
+          ${select("framework", "Which test framework?", scenario.preferences.framework)}
+          ${select("discovery-source", "How did you find this?", scenario.preferences.discoverySource)}
+          <button type="submit">Join the waitlist</button>
+        </form>
+        <p data-element="success"></p>
+        <script>
+          const form = document.querySelector("#waitlist");
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const response = await fetch("${subscriptionEndpoint}", {
+              method: "POST",
+              body: new URLSearchParams(new FormData(form)),
+            });
+            if (response.ok) {
+              document.querySelector('[data-element="success"]').textContent =
+                form.dataset.successMessage;
+            }
+          });
+        </script>
+      </body>
+    </html>`;
+}
+
+async function mockKitWaitlist(
   page: Page,
   onSubscription: (request: Request) => void,
+  scenario: WaitlistScenario,
 ): Promise<void> {
   await page.route("**/*", async (route) => {
     const request = route.request();
     const requestUrl = new URL(request.url());
+
+    if (
+      request.method() === "GET" &&
+      requestUrl.href === waitlistPageUrl
+    ) {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: buildWaitlistPageHtml(scenario),
+      });
+      return;
+    }
 
     if (
       request.method() === "POST" &&
@@ -65,10 +122,14 @@ test.describe(
         { tag: "@smoke" },
         async ({ page }) => {
           let submittedBody = "";
-          await test.step("Prepara la simulación del servicio de inscripción", async () => {
-            await mockKitRequests(page, (request) => {
-              submittedBody = request.postData() ?? "";
-            });
+          await test.step("Prepara la página y el servicio simulados", async () => {
+            await mockKitWaitlist(
+              page,
+              (request) => {
+                submittedBody = request.postData() ?? "";
+              },
+              scenario,
+            );
           });
 
           const waitlistPage = new KitWaitlistPage(page);
@@ -88,10 +149,13 @@ test.describe(
           });
 
           await test.step("Verifica los datos enviados al servicio simulado", async () => {
-            expect(submittedBody).toContain(email);
-            for (const { tagValue } of Object.values(scenario.preferences)) {
-              expect(submittedBody).toContain(tagValue);
-            }
+            const submittedData = new URLSearchParams(submittedBody);
+            expect(submittedData.get("email_address")).toBe(email);
+            expect(submittedData.getAll("tags[]")).toEqual(
+              Object.values(scenario.preferences).map(
+                ({ tagValue }) => tagValue,
+              ),
+            );
           });
         },
       );
@@ -101,17 +165,21 @@ test.describe(
       "no envía la solicitud sin email",
       { tag: "@validation" },
       async ({ page }) => {
-        let submissionCount = 0;
-        await test.step("Prepara la simulación del servicio", async () => {
-          await mockKitRequests(page, () => {
-            submissionCount += 1;
-          });
-        });
-
         const scenario = loadWaitlistScenarios()[0];
         if (!scenario) {
           throw new Error("No hay escenarios para validar el formulario.");
         }
+
+        let submissionCount = 0;
+        await test.step("Prepara la página y el servicio simulados", async () => {
+          await mockKitWaitlist(
+            page,
+            () => {
+              submissionCount += 1;
+            },
+            scenario,
+          );
+        });
 
         const waitlistPage = new KitWaitlistPage(page);
         await test.step("Completa las preferencias y envía sin email", async () => {
