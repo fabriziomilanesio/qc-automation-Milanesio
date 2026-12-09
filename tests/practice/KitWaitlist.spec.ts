@@ -17,26 +17,16 @@ async function mockKitRequests(
     const request = route.request();
     const requestUrl = new URL(request.url());
 
-    if (requestUrl.hostname === "app.convertkit.com") {
-      await route.fulfill({ status: 204 });
-      return;
-    }
-
-    if (requestUrl.hostname === "app.kit.com") {
-      if (
-        request.method() === "POST" &&
-        requestUrl.href === subscriptionEndpoint
-      ) {
-        onSubscription(request);
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({ status: "success" }),
-        });
-        return;
-      }
-
-      await route.abort();
+    if (
+      request.method() === "POST" &&
+      requestUrl.href === subscriptionEndpoint
+    ) {
+      onSubscription(request);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "success" }),
+      });
       return;
     }
 
